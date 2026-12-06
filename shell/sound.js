@@ -170,13 +170,32 @@
     return sec;
   }
 
-  /* ---------------- synthesizer ---------------- */
+  /* ---------------- WonderSwan sound hardware ----------------
+   * Modeled on the documented hardware (ws.nesdev.org "Sound"):
+   *  - 4 channels, each a 32-step wavetable of 4-bit samples
+   *  - the wave index advances every (2048 - divisor) cycles of 3.072 MHz,
+   *    with an 11-bit divisor, so pitches are quantized like the real thing
+   *  - per-channel 4-bit volume; channel output = sample * volume
+   *  - channel 4 noise: 15-bit LFSR, new bit = NOT(bit7 XOR tap bit),
+   *    stepped at the same rate as the wave index
+   *  - mixed unclamped, output at 24000 Hz; the internal speaker takes the
+   *    11-bit mono sum shifted down to 8 bits (100% setting)
+   * The music driver runs once per frame (75.47 Hz), so note changes land
+   * on frame boundaries.  This timing is an assumption: SoundIL is
+   * undocumented.
+   */
+
+  var HW_RATE = 24000;
+  var CPU_CLOCK = 3072000;
+  var DRIVER_HZ = 3072000 / (256 * 159);       // 75.47 Hz frame rate
+  var NOISE_TAP = 14;                          // tap mode 0 (32767-step sequence)
 
   function wave(fn) {
-    var w = new Float32Array(32);
-    for (var i = 0; i < 32; i++) w[i] = Math.round(fn(i)) / 7.5 - 1;   // 4-bit levels
+    var w = new Uint8Array(32);
+    for (var i = 0; i < 32; i++) w[i] = Math.max(0, Math.min(15, Math.round(fn(i))));
     return w;
   }
+  // Instrument waveforms: approximations (SoundIL's own set is not available)
   var WAVES = {
     0: wave(function (i) { return i < 16 ? 15 : 0; }),                       // square
     1: wave(function (i) { return i < 16 ? 15 : 0; }),                       // square
@@ -186,35 +205,41 @@
     9: wave(function (i) { return i < 4 ? 15 : (i < 16 ? 9 : 0); })          // bright pulse
   };
 
-  function Voice() { this.phase = 0; this.lfsr = 0x7fff; this.noiseVal = 0; this.noisePh = 0; }
-
-  function render(voice, track, isNoise, sr, out, n, gain) {
-    if (!track || !track.on) return;
-    var amp = track.vol / 15 * gain;
-    if (isNoise) {
-      // pitch selects noise character: c = white, others = metallic short loop
-      var rate = track.midi % 12 === 0 ? 24000 : 12000;
-      var tap = track.midi % 12 === 0 ? 1 : 6;
-      for (var i = 0; i < n; i++) {
-        voice.noisePh += rate / sr;
-        while (voice.noisePh >= 1) {
-          voice.noisePh -= 1;
-          var bit = ((voice.lfsr) ^ (voice.lfsr >> tap)) & 1;
-          voice.lfsr = (voice.lfsr >> 1) | (bit << 14);
-          voice.noiseVal = (voice.lfsr & 1) ? 1 : -1;
-        }
-        out[i] += voice.noiseVal * amp * 0.6;
-      }
-      return;
-    }
-    var w = WAVES[track.inst] || WAVES[0];
-    var inc = track.freq * 32 / sr;
-    for (var j = 0; j < n; j++) {
-      voice.phase += inc;
-      if (voice.phase >= 32) voice.phase -= 32 * Math.floor(voice.phase / 32);
-      out[j] += w[voice.phase | 0] * amp;
-    }
+  // Frequency in Hz -> 11-bit divisor (one wave period = 32 index steps)
+  function divisorFor(freq) {
+    var d = Math.round(2048 - CPU_CLOCK / (32 * freq));
+    return Math.max(0, Math.min(2047, d));
   }
+
+  function HwChannel() {
+    this.vol = 0; this.div = 0; this.wave = WAVES[0]; this.noise = false;
+    this.idx = 0; this.acc = 0; this.lfsr = 0; this.out = 0;
+  }
+  // Latch the registers from a sequencer track (once per driver frame)
+  HwChannel.prototype.latch = function (track, noise, fade) {
+    if (!track || !track.on) { this.vol = 0; return; }
+    this.vol = Math.round(track.vol * fade);
+    this.div = divisorFor(track.freq);
+    this.noise = noise;
+    this.wave = WAVES[track.inst] || WAVES[0];
+  };
+  HwChannel.prototype.sample = function () {
+    if (!this.vol) return 0;
+    this.acc += CPU_CLOCK / (2048 - this.div) / HW_RATE;
+    var steps = this.acc | 0;
+    this.acc -= steps;
+    if (this.noise) {
+      for (var k = 0; k < steps; k++) {
+        var bit = (~((this.lfsr >> 7) ^ (this.lfsr >> NOISE_TAP))) & 1;
+        this.lfsr = ((this.lfsr << 1) | bit) & 0x7fff;
+        this.out = bit ? 15 : 0;
+      }
+    } else {
+      this.idx = (this.idx + steps) & 31;   // the index is never reset
+      this.out = this.wave[this.idx];
+    }
+    return this.out * this.vol;
+  };
 
   /* ---------------- SoundIL facade ---------------- */
 
@@ -227,8 +252,8 @@
   var ctx = null, node = null;
   var bgm = null, bgmLoop = false, bgmId = -1, bgmEnd = 0, bgmFade = 1, bgmFading = false;
   var se = null, seEnd = 0;
-  var voices = [new Voice(), new Voice(), new Voice(), new Voice()];
-  var seVoice = new Voice();
+  var hw = [new HwChannel(), new HwChannel(), new HwChannel(), new HwChannel()];
+  var frameAcc = 0, hwAcc = 1, hold = 0, dcIn = 0, dcOut = 0;
 
   function now() { return performance.now() / 1000; }
 
@@ -242,31 +267,38 @@
     node.connect(ctx.destination);
   }
 
-  var scratch = null;
-  function process(ev) {
-    var out = ev.outputBuffer.getChannelData(0), n = out.length, sr = ctx.sampleRate;
-    for (var i = 0; i < n; i++) out[i] = 0;
-    var dt = n / sr;
+  // One run of the music driver: advance the songs, then write the registers.
+  function driverFrame() {
+    var dt = 1 / DRIVER_HZ;
+    if (bgm && bgmFading) { bgmFade -= dt / 1.5; if (bgmFade <= 0) { bgm = null; bgmFading = false; } }
     if (bgm) {
-      if (bgmFading) { bgmFade -= dt / 1.5; if (bgmFade <= 0) { bgm = null; bgmFading = false; } }
-    }
-    if (bgm) {
-      for (var t = 0; t < bgm.tracks.length; t++) {
-        var tr = bgm.tracks[t];
-        if (se && tr.ch === 1) continue;    // SE uses channel 1
-        render(voices[tr.ch & 3], tr, tr.ch === 3, sr, out, n, 0.11 * bgmFade);
-      }
       bgm.advance(dt);
-      if (bgm.done()) {
-        if (bgmLoop) bgm = startSeq(songs[bgmId]);
-        else bgm = null;
-      }
+      if (bgm.done()) bgm = bgmLoop ? startSeq(songs[bgmId]) : null;
     }
-    if (se) {
-      var st = se.tracks[0];
-      render(seVoice, st, false, sr, out, n, 0.11);
-      se.advance(dt);
-      if (se.done()) se = null;
+    if (se) { se.advance(dt); if (se.done()) se = null; }
+
+    var src = [null, null, null, null], fade = [1, 1, 1, 1];
+    if (bgm) bgm.tracks.forEach(function (t) { src[t.ch & 3] = t; fade[t.ch & 3] = Math.max(0, bgmFade); });
+    if (se) se.tracks.forEach(function (t) { src[t.ch & 3] = t; fade[t.ch & 3] = 1; });   // SE takes over its channel
+    for (var c = 0; c < 4; c++) hw[c].latch(src[c], c === 3, fade[c]);
+  }
+
+  // One 24 kHz output sample through the internal speaker path
+  function hwSample() {
+    if ((frameAcc += DRIVER_HZ / HW_RATE) >= 1) { frameAcc -= 1; driverFrame(); }
+    var sum = hw[0].sample() + hw[1].sample() + hw[2].sample() + hw[3].sample();
+    var spk = (sum >> 3) & 0xff;                       // 11-bit sum -> 8-bit speaker
+    dcOut = spk - dcIn + 0.995 * dcOut;               // coupling capacitor (DC removal)
+    dcIn = spk;
+    return dcOut / 128;
+  }
+
+  function process(ev) {
+    var out = ev.outputBuffer.getChannelData(0), n = out.length, step = HW_RATE / ctx.sampleRate;
+    for (var i = 0; i < n; i++) {
+      hwAcc += step;
+      while (hwAcc >= 1) { hwAcc -= 1; hold = hwSample(); }   // hold each 24 kHz sample
+      out[i] = hold;
     }
   }
 
