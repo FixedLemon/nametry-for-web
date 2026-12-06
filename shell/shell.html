@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>なめとらい (Nametry) - Web版</title>
+<style>
+  html, body { margin: 0; min-height: 100%; background: #1d1f21; color: #ddd;
+    font-family: system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; align-items: center; gap: 16px; }
+  #game { min-height: 100vh; box-sizing: border-box; padding: 16px 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 16px; }
+  #about { width: min(760px, calc(100% - 32px)); padding-top: 16px; border-top: 1px solid #444;
+    font-size: 14px; color: #ccc; line-height: 1.8; }
+  #about h2 { font-size: 16px; color: #eee; margin: 0 0 8px; }
+  #about h2 + p { margin-top: 0; }
+  #about h2:not(:first-child) { margin-top: 24px; }
+  #about .note { font-size: 12px; color: #999; margin: 0 0 8px; }
+  #about blockquote { margin: 0; padding: 4px 16px; border-left: 3px solid #555; }
+  #about blockquote p { margin: 8px 0; }
+  #license { width: min(760px, calc(100% - 32px)); margin: 0 0 32px; padding-top: 16px;
+    border-top: 1px solid #444; font-size: 12px; color: #999; line-height: 1.6; }
+  #license h2 { font-size: 13px; color: #bbb; margin: 0 0 8px; }
+  #license pre { white-space: pre-wrap; font-family: ui-monospace, Consolas, monospace; font-size: 11px;
+    background: #17181a; border: 1px solid #333; border-radius: 6px; padding: 12px; margin: 8px 0 0; }
+  #license a { color: #8ab4d8; }
+  #frame { position: relative; background: #000; padding: 12px; border-radius: 10px; }
+  canvas { display: block; image-rendering: pixelated; image-rendering: crisp-edges;
+    width: calc(224px * var(--scale)); height: calc(144px * var(--scale)); }
+  #overlay { position: absolute; inset: 12px; display: none; align-items: center; justify-content: center;
+    background: rgba(0,0,0,.75); color: #fff; font-size: 18px; text-align: center; cursor: pointer; }
+  #help { font-size: 14px; line-height: 1.7; text-align: center; color: #aaa; }
+  kbd { background: #333; border: 1px solid #555; border-radius: 4px; padding: 0 6px; color: #eee; }
+  #fsbtn { font: inherit; font-size: 14px; padding: 6px 16px; border-radius: 6px; cursor: pointer;
+    background: #333; color: #eee; border: 1px solid #555; }
+  #fsbtn:hover { background: #444; }
+  #frame:fullscreen { display: flex; align-items: center; justify-content: center;
+    padding: 0; border-radius: 0; width: 100vw; height: 100vh; cursor: none; }
+  #frame:fullscreen #overlay { inset: 0; cursor: pointer; }
+</style>
+</head>
+<body>
+<div id="game">
+<div id="frame">
+  <canvas id="screen" width="224" height="144"></canvas>
+  <div id="overlay"></div>
+</div>
+<div id="help">
+  移動 <kbd>←</kbd><kbd>↑</kbd><kbd>↓</kbd><kbd>→</kbd> ／
+  A（入力） <kbd>Z</kbd> または <kbd>Space</kbd> ／
+  B（1文字消す） <kbd>X</kbd> または <kbd>Backspace</kbd> ／
+  START <kbd>Enter</kbd><br>
+  ゲームパッドも使えます。タイトル画面でSTARTを押すと終了します。<br>
+  全画面 <kbd>F</kbd> または画面をダブルクリック（<kbd>Esc</kbd> で戻る）
+</div>
+<button id="fsbtn" type="button">全画面で遊ぶ</button>
+</div>
+<section id="about">
+  <h2>本ゲームについて</h2>
+  <p>こちらのプログラムは、長 健太（Kenta Cho / ABA Games）様が作成された WonderWitch 用ゲームソフト『なめとらい』をWeb上で遊べるようにしたものです。</p>
+
+  <h2>遊び方</h2>
+  <p class="note">※オリジナルのドキュメントから引用</p>
+  <blockquote>
+    <p>起動するとタイトル画面が出ます。 AまたはBボタンを押してゲームを始めてください。 スタートボタンを押すと、ゲームを終了します。</p>
+    <p>ゲームを始めると、ゲームオーバーになります。 その後ネームエントリー画面になりますので、文字盤上にいる 画面中央のカーソル人（かーそるじん）を動かして、 右上に表示されているネーム（3文字）をすばやく入力してください。</p>
+    <p>Xボタンで、カーソル人を上下左右に動かします。 Aボタンで、現在カーソル人がいる所の文字（拡大表示されます） が入力され、画面右下に表示されます。 Bボタンで、入力した文字を1文字消去できます。</p>
+    <p>ネームを入力すると、左下に表示されているランキング点数 x 順位が スコアに加算されます。ランキング点数は徐々に減っていき、 0になると（真の）ゲームオーバーです。</p>
+    <p>カーソル人が歩く文字盤上には、敵のカーソル人がいます。 （ワンダースワンカラー上では赤で表示されます） 敵に接触すると、ランキング点数から5000点引かれます。</p>
+    <p>4つネームを入力するたびに、文字盤のパターンが変化します。 文字盤のパターンは左上に表示されています。 パターン上のマーカーの場所が、現在カーソル人がいる場所です。</p>
+    <p>ゲームオーバー後、ハイスコアの場合は（真の）ネームエントリー画面に なります。ゲーム中と同じ要領で、あなたの名前を入力してください。</p>
+    <p>ゲーム中STARTボタンでゲームをポーズできます。ポーズ中に AまたはBボタンでゲーム復帰、STARTボタンでゲームを終了します。</p>
+  </blockquote>
+</section>
+<footer id="license">
+  <h2>ライセンス</h2>
+  <p>
+    このページは、長 健太（Kenta Cho / ABA Games）さんによる WonderWitch 用ゲーム
+    「<a href="https://www.asahi-net.or.jp/~cs8k-cyu/ww/nametry.html" target="_blank" rel="noopener">なめとらい</a>」
+    ver. 1.01 のソースコードを、Emscripten で WebAssembly にビルドしてブラウザで動くようにしたものです。
+    元のソフトウェアは以下の BSD スタイル・ライセンスのもとで配布されています。
+  </p>
+<pre>Nametry (なめとらい)
+
+License
+-------
+
+Copyright 2001 Kenta Cho. All rights reserved.
+
+Redistribution and use in source and binary forms,
+with or without modification, are permitted provided that
+the following conditions are met:
+
+ 1. Redistributions of source code must retain the above copyright notice,
+    this list of conditions and the following disclaimer.
+
+ 2. Redistributions in binary form must reproduce the above copyright notice,
+    this list of conditions and the following disclaimer in the documentation
+    and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED ``AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES,
+INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL
+THE REGENTS OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS;
+OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
+WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR
+OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
+ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.</pre>
+</footer>
+<script>
+(function () {
+  'use strict';
+  var KEY = { START: 0x02, A: 0x04, B: 0x08, UP: 0x10, RIGHT: 0x20, DOWN: 0x40, LEFT: 0x80 };
+  var keymap = {
+    ArrowUp: KEY.UP, ArrowDown: KEY.DOWN, ArrowLeft: KEY.LEFT, ArrowRight: KEY.RIGHT,
+    KeyW: KEY.UP, KeyS: KEY.DOWN, KeyA: KEY.LEFT, KeyD: KEY.RIGHT,
+    KeyZ: KEY.A, Space: KEY.A, KeyX: KEY.B, Backspace: KEY.B,
+    Enter: KEY.START, NumpadEnter: KEY.START
+  };
+  var keyState = 0;
+
+  function unlockAudio() { if (window.NametrySound) NametrySound.unlock(); }
+
+  window.addEventListener('keydown', function (e) {
+    var k = keymap[e.code];
+    if (k) { keyState |= k; e.preventDefault(); }
+    unlockAudio();
+  });
+  window.addEventListener('keyup', function (e) {
+    var k = keymap[e.code];
+    if (k) { keyState &= ~k; e.preventDefault(); }
+  });
+  window.addEventListener('blur', function () { keyState = 0; });
+  window.addEventListener('pointerdown', unlockAudio);
+
+  function readPad() {
+    var bits = 0, pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    for (var i = 0; i < pads.length; i++) {
+      var p = pads[i];
+      if (!p) continue;
+      var b = function (n) { return p.buttons[n] && p.buttons[n].pressed; };
+      if (b(0)) bits |= KEY.A;
+      if (b(1) || b(2)) bits |= KEY.B;
+      if (b(9)) bits |= KEY.START;
+      if (b(12) || p.axes[1] < -0.5) bits |= KEY.UP;
+      if (b(13) || p.axes[1] > 0.5) bits |= KEY.DOWN;
+      if (b(14) || p.axes[0] < -0.5) bits |= KEY.LEFT;
+      if (b(15) || p.axes[0] > 0.5) bits |= KEY.RIGHT;
+      if (bits) unlockAudio();
+    }
+    return bits;
+  }
+
+  var canvas = document.getElementById('screen');
+  var g = canvas.getContext('2d');
+  var overlay = document.getElementById('overlay');
+
+  var frame = document.getElementById('frame');
+  var fsbtn = document.getElementById('fsbtn');
+
+  function isFullscreen() {
+    return (document.fullscreenElement || document.webkitFullscreenElement) === frame;
+  }
+
+  function fit() {
+    var s;
+    if (isFullscreen()) {
+      // Fill the screen; keep whole-pixel scaling when it is large enough
+      // to be indistinguishable from a perfect fit.
+      s = Math.min(innerWidth / 224, innerHeight / 144);
+      if (s >= 4) s = Math.floor(s);
+    } else {
+      s = Math.max(1, Math.floor(Math.min((innerWidth - 40) / 224, (innerHeight - 180) / 144)));
+    }
+    document.documentElement.style.setProperty('--scale', s);
+  }
+
+  function toggleFullscreen() {
+    if (isFullscreen()) {
+      (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+    } else {
+      var req = frame.requestFullscreen || frame.webkitRequestFullscreen;
+      if (req) {
+        var p = req.call(frame);
+        if (p && p.catch) p.catch(function () {});
+      }
+    }
+  }
+
+  addEventListener('resize', fit);
+  document.addEventListener('fullscreenchange', fit);
+  document.addEventListener('webkitfullscreenchange', fit);
+  fsbtn.addEventListener('click', function () { fsbtn.blur(); toggleFullscreen(); });
+  canvas.addEventListener('dblclick', toggleFullscreen);
+  addEventListener('keydown', function (e) {
+    if (e.code === 'KeyF' && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey) toggleFullscreen();
+  });
+  if (!(frame.requestFullscreen || frame.webkitRequestFullscreen)) fsbtn.style.display = 'none';
+  fit();
+
+  var running = true;
+  function draw() {
+    if (!running) return;
+    var ptr = Module._ww_render();
+    var img = new ImageData(new Uint8ClampedArray(Module.HEAPU8.buffer, ptr, 224 * 144 * 4), 224, 144);
+    g.putImageData(img, 0, 0);
+    requestAnimationFrame(draw);
+  }
+
+  function save() { try { Module._ww_save(); } catch (e) {} }
+
+  window.Module = {
+    get sound() { return window.NametrySound; },   // defined by sound.js (--pre-js)
+    readKeys: function () { return keyState | readPad(); },
+    onRuntimeInitialized: function () {
+      requestAnimationFrame(draw);
+      document.addEventListener('visibilitychange', function () { if (document.hidden) save(); });
+      addEventListener('pagehide', save);
+    },
+    onGameExit: function () {
+      running = false;
+      overlay.textContent = 'ゲームを終了しました。クリックすると最初から始めます。';
+      overlay.style.display = 'flex';
+      overlay.onclick = function () { location.reload(); };
+    }
+  };
+})();
+</script>
+{{{ SCRIPT }}}
+</body>
+</html>
